@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,16 +37,42 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Uses the committed Gradle wrapper (gradlew) for the Gradle version; setup-gradle only
+      # adds dependency/build caching.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
 
       - name: Unit tests
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      # Release signing. When the KEYSTORE_BASE64 secret is available (pushes to this repo),
+      # decode it to a temp file outside the workspace and sign with the release key.
+      # Fork pull requests get no secrets, so they fall back to debug signing and still build.
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            KS="$RUNNER_TEMP/anchorwatch-release.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KS"
+            chmod 600 "$KS"
+            echo "KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+            echo "Release keystore decoded; release APK will be signed with the release key."
+          else
+            echo "No release keystore secret; release APK will be signed with the debug key."
+          fi
 
       - name: Assemble release APK
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Show APK signing certificate
+        run: |
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
