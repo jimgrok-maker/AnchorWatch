@@ -16,3 +16,9 @@
 *.class
 /app/release
 /app/debug
+
+# Signing keys: never commit these
+*.jks
+*.keystore
+*.p12
+keystore.properties
